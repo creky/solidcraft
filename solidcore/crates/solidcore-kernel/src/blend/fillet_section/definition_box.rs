@@ -44,8 +44,9 @@
 //!   reading, on the station invariant (`on_the_held_pieces`).
 
 use super::certificate::{
-    crosses_a_knot, gn_enclose_on_held_pieces, gn_enclose_over_using, is_foot_past_domain_end,
-    knot_cuts, no_part_of_the_box, partials_hull, Enclosure, EndContinuation, NurbsCurve, SpanAt,
+    every_crossing_face_held, feet_cross_a_knot, gn_enclose_on_held_pieces, gn_enclose_over_using,
+    is_foot_past_domain_end, knot_cuts, no_part_of_the_box, partials_hull, Enclosure,
+    EndContinuation, NurbsCurve, SpanAt,
 };
 use super::definition::{t2_pow, tv_dot, T2Of, TvOf};
 use super::feet_tm::Ft;
@@ -518,8 +519,11 @@ pub fn definition_partials_naive(
 /// The definition's partials over `s x t` (`s` on the leader's piece `leader`), to total
 /// order `lk` in its `(u, v)`, enclosed, whether its feet's box crosses a knot line of
 /// a face (where the definition is only as smooth as the face), and whether the feet were
-/// enclosed on the faces' pieces the net's piece holds (`on_the_held_pieces`: the
-/// definition there is that of those pieces continued, smooth across the line). Its feet's series in s
+/// enclosed on the faces' pieces the net's piece holds with every face whose feet cross a
+/// knot line on its held piece (`on_the_held_pieces` and
+/// [`super::certificate::every_crossing_face_held`]: the definition there is that of those
+/// pieces continued, smooth across the line; a hulled face across a line of `C^2` or more
+/// is not, so such a part is not held). Its feet's series in s
 /// over `s` are enclosed by Krawczyk's operator on the faces it rolls on themselves
 /// ([`super::certificate::gn_enclose_over`] piecewise: the feet's box cut at the faces' knot
 /// lines, each part on its own piece, hulled) and the leader's piece, seeded from the
@@ -579,7 +583,7 @@ fn partials_on(
         *xb = c0 + db * (c1 + db * c2);
     }
     let [n0, n1] = &d.sup_n;
-    let mut held = false;
+    let mut on_piece: Option<[bool; 2]> = None;
     let e = match gn_enclose_over_using(
         k,
         [n0, n1],
@@ -602,8 +606,8 @@ fn partials_on(
         // the enclosure not proved over the feet's box (a narrower box may prove it); across a
         // face's knot line below C^2, on the face's piece the net's piece holds (T-4812)
         Ok(None) => match on_the_held_pieces(k, d, net, kk, &piece, &at, lk)? {
-            Some(e) => {
-                held = true;
+            Some((e, p)) => {
+                on_piece = Some(p);
                 e
             }
             None => {
@@ -622,13 +626,11 @@ fn partials_on(
             )
         }
     };
-    let mut crossed = false;
-    for (f, n) in d.sup_n.iter().enumerate() {
-        let xu = e.x.get(2 * f).map_or_else(Ivl::whole, |x| x.at(0, 0));
-        let xv = e.x.get(2 * f + 1).map_or_else(Ivl::whole, |x| x.at(0, 0));
-        crossed |= crosses_a_knot(&n.u, n.p, n.nu, xu.lo, xu.hi)
-            || crosses_a_knot(&n.v, n.q, n.nv, xv.lo, xv.hi);
-    }
+    let crossed = feet_cross_a_knot([n0, n1], &e).iter().any(|&c| c);
+    // held only where every face whose feet cross a knot line is on its held piece: a face
+    // the held enclosure hulled may cross a line of C^2 or more, past which the definition is
+    // only as smooth as that line (T-4812 kernel review)
+    let held = on_piece.is_some_and(|p| every_crossing_face_held([n0, n1], &e, p));
 
     // the arc from the first rail to the second about the ball's centre, weights 1,
     // cos(theta / 2), 1 (to total order lk: the rest is not asked for)
@@ -750,7 +752,7 @@ fn on_the_held_pieces(
     piece: &DefPiece,
     at: &SpanAt,
     lk: usize,
-) -> Result<Option<Enclosure>> {
+) -> Result<Option<(Enclosure, [bool; 2])>> {
     let knots = if d.swapped { &net.v } else { &net.u };
     let (Some(&k0), Some(&k1)) = (knots.get(kk), knots.get(kk + 1)) else {
         return Ok(None);
@@ -884,7 +886,9 @@ const TM_DEPTH: usize = super::feet_tm::FEET_TM_N;
 /// operator proves, smooth by the implicit function theorem) where the box's s lies on one
 /// piece of the leader and its feet's box crosses no knot line of a face, or crosses one
 /// and is enclosed on the faces' pieces the net's piece holds (`on_the_held_pieces`: the
-/// part is those pieces continued) with the expansion point inside the net's piece (its
+/// part is those pieces continued), every face whose feet cross a line on its held piece
+/// (a face hulled there is only as smooth as the line it crosses, so the box is refused
+/// whatever that line's continuity), with the expansion point inside the net's piece (its
 /// feet on those pieces, off every line). Any other box is refused (`SM_ERR`: the caller
 /// keeps the interval enclosure). `h^i g^j` are models; a model times an enclosed partial
 /// (an interval of numbers, one for each t) encloses the term for every t.
